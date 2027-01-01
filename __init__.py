@@ -1,7 +1,9 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+
 bl_info = {
     "name": "Fast Move The Collection",
     "author": "Stanislav Kolesnikov",
-    "version": (3, 9, 0),
+    "version": (3, 9, 1),
     "blender": (3, 6, 1),
     "location": "View 3D > Sidebar > FastTools",
     "description": "Move collection by active object to selected collection from list",
@@ -12,15 +14,18 @@ bl_info = {
 }
 
 import bpy
-from bpy.types import Operator, Panel
-from bpy.props import EnumProperty
+from bpy.types import Panel
 from bpy.app.handlers import persistent
 
 # Dictionary to store the mapping between collection names and collections
 collection_map = {}
+dynamic_menus = {}
+_tree_signature = None
 
 # Function to build the collection_map dictionary
 def build_collection_map(collection):
+    if collection.name in collection_map:
+        return
     collection_map[collection.name] = collection
     for child_collection in collection.children:
         build_collection_map(child_collection)
@@ -34,6 +39,8 @@ def generate_child_menus(collection):
     for child_collection in collection.children:
         if child_collection.children:
             class_name = f"CHILD_MT_{generate_class_name(child_collection.name)}"
+            if class_name in dynamic_menus:
+                continue
             child_menu_class = type(
                 class_name,
                 (MYADDON_MT_ChildMenu,),
@@ -44,18 +51,21 @@ def generate_child_menus(collection):
                 }
             )
             bpy.utils.register_class(child_menu_class)
+            dynamic_menus[class_name] = child_menu_class
             generate_child_menus(child_collection)
 
 # Function to generate a safe class name
 def generate_class_name(name):
-    return "".join([c if c.isalnum() else "_" for c in name])
+    # Session-local IDs avoid collisions for names such as "C-1" and "C 1".
+    return f"FMC_{bpy.data.collections[name].as_pointer():x}"
 
 # Function to compare conditions and create menu items
 def compareConditions(layout, obj, ccol, attr):
     if not (obj and obj.name in ccol.objects):
         if ccol.children:
-            child_menu_class = getattr(bpy.types, attr)
-            layout.menu(child_menu_class.bl_idname, text=ccol.name)
+            child_menu_class = dynamic_menus.get(attr)
+            if child_menu_class is not None:
+                layout.menu(child_menu_class.bl_idname, text=ccol.name)
         else:
             op = layout.operator("object.move_to_collection_operator", text=ccol.name)
             op.collection_name = ccol.name
@@ -86,47 +96,44 @@ class MoveToCollectionOperator(bpy.types.Operator):
         collectionTarget = self.collection_name
         scene_collection = context.scene.collection
         
-        col = obj.users_collection[0]  # Current collection of selected object
-        
-        # Errors if Object not selected or it is None
-        if obj is None or not context.object.select_get():
-            self.report({'ERROR'}, "No object selected!")
+        if not obj or not obj.select_get() or not obj.users_collection:
+            self.report({'WARNING'}, "Select an object in a collection")
+            return {'CANCELLED'}
+        if len(obj.users_collection) != 1:
+            self.report({'WARNING'}, "Choose an object linked to only one collection")
+            return {'CANCELLED'}
+        col = obj.users_collection[0]
+        if col == scene_collection or col not in list(scene_collection.children_recursive):
+            self.report({'WARNING'}, "Select a non-root collection in this scene")
             return {'CANCELLED'}
 
-        # Errors if Object in Scene Collection
-        if col.name == scene_collection.name:
-            self.report({'ERROR'}, "Can't move the basic scene")
+        target = (scene_collection if collectionTarget == scene_collection.name
+                  else bpy.data.collections.get(collectionTarget))
+        if not target or (target != scene_collection and target not in list(scene_collection.children_recursive)):
+            self.report({'WARNING'}, "Target collection is missing from this scene")
             return {'CANCELLED'}
-        
-        # Check if Scene Collection is the parent collection for object's collection
-        current_col = next((scene_collection.name for collection in scene_collection.children
-                            if col.name in collection.name),
-                           None)
-        
-        # If Scene Collection is the parent, unlink the collection
-        if current_col == scene_collection.name:
-            if col.name in bpy.data.collections[collectionTarget].children:
-                self.report({'WARNING'}, f"Collection '{col.name}' is already in collection '{collectionTarget}'")
-                return {'CANCELLED'}
-            else:
-                context.scene.collection.children.unlink(col)
-        
-        # If Scene Collection is not the parent, unlink from other collections
-        elif current_col != scene_collection.name:
-            current_col = next((collection for collection in bpy.data.collections
-                                if col.name in collection.children),
-                               None)
-            if current_col.name == collectionTarget:
-                self.report({'WARNING'}, f"Collection '{col.name}' is already in collection '{collectionTarget}'")
-                return {'CANCELLED'}
-            current_col.children.unlink(col)
-        
-        # Link to the target collection
-        if collectionTarget == scene_collection.name:
-            context.scene.collection.children.link(col)
-        else:
-            bpy.data.collections[collectionTarget].children.link(col)
-        
+        if target == col or target in list(col.children_recursive):
+            self.report({'WARNING'}, "Cannot move a collection inside itself or a descendant")
+            return {'CANCELLED'}
+
+        parents = [parent for parent in (scene_collection, *scene_collection.children_recursive)
+                   if parent.children.get(col.name) == col]
+        if len(parents) != 1 or target in parents:
+            self.report({'WARNING'}, "Ambiguous parent or collection already at destination")
+            return {'CANCELLED'}
+
+        # Keep the original link until the new one succeeds.
+        try:
+            target.children.link(col)
+            try:
+                parents[0].children.unlink(col)
+            except RuntimeError:
+                target.children.unlink(col)
+                raise
+        except RuntimeError as err:
+            self.report({'ERROR'}, str(err))
+            return {'CANCELLED'}
+
         initialize()
         
         return {'FINISHED'}
@@ -195,12 +202,30 @@ def depsgraph_update_handler(scene):
 
 @persistent
 def load_handler(dummy):
-    initialize()
+    initialize(force=True)
 
-def initialize():
-    my_scene = bpy.context.window_manager.windows[0].scene
-    build_collection_map(my_scene.collection)
-    generate_child_menus(my_scene.collection)
+def clear_menus():
+    global _tree_signature
+    for cls in reversed(list(dynamic_menus.values())):
+        bpy.utils.unregister_class(cls)
+    dynamic_menus.clear()
+    collection_map.clear()
+    _tree_signature = None
+
+def initialize(force=False):
+    global _tree_signature
+    scene = bpy.context.scene
+    if not scene:
+        return
+    root = scene.collection
+    signature = tuple((c.as_pointer(), c.name, tuple(child.as_pointer() for child in c.children))
+                      for c in (root, *root.children_recursive))
+    if not force and signature == _tree_signature:
+        return
+    clear_menus()
+    build_collection_map(root)
+    generate_child_menus(root)
+    _tree_signature = signature
 
 # Register and unregister functions
 classes = [
@@ -209,22 +234,23 @@ classes = [
     MoveToCollectionOperator
 ]
 
-def register():   
-    initialize()
+def register():
     for cl in classes:
-        bpy.utils.register_class(cl)    
-    bpy.app.handlers.load_post.append(load_handler)
-    bpy.app.handlers.depsgraph_update_post.append(depsgraph_update_handler)
+        bpy.utils.register_class(cl)
+    initialize(force=True)
+    for handlers, callback in ((bpy.app.handlers.load_post, load_handler),
+                               (bpy.app.handlers.depsgraph_update_post, depsgraph_update_handler)):
+        if callback not in handlers:
+            handlers.append(callback)
 
 def unregister():
-    for cls in bpy.types.__dict__.values():
-        if isinstance(cls, type) and issubclass(cls, MYADDON_MT_ChildMenu):
-            bpy.utils.unregister_class(cls)
+    for handlers, callback in ((bpy.app.handlers.load_post, load_handler),
+                               (bpy.app.handlers.depsgraph_update_post, depsgraph_update_handler)):
+        if callback in handlers:
+            handlers.remove(callback)
+    clear_menus()
     for cl in reversed(classes):
         bpy.utils.unregister_class(cl)
-   
-    bpy.app.handlers.depsgraph_update_post.remove(depsgraph_update_handler)
-    bpy.app.handlers.load_post.remove(load_handler)  
 
 if __name__ == "__main__":
     register()

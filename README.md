@@ -3,8 +3,18 @@ Tell me thanks. 😊
 
 # Fast Move Collection
 
-With this addon, you can move collection of object to other collections using the ToollBar button and selecting the desired collection in the drop-down menu.
+With this addon, you can move collection of object to other collections using the toolbar button and selecting the desired collection in the drop-down menu.
 
 Creates in the FastTools in the N-panel, a new item for interaction.
 
-Version Blender 3.6.1
+Select an object in a single collection with one parent in the current scene. The operator rejects missing destinations and moves into the collection itself or its descendants.
+
+## Installation from source (3.9.1)
+
+Use Blender 4.2.0 or newer for the extension package. From the repository root, build the ZIP with `blender --command extension build`. The archive must contain `blender_manifest.toml` and `__init__.py` at its root. Choose **Install from Disk** in Blender's preferences. Disable the legacy copy before enabling the extension.
+
+The previous Blender 3.6.1 minimum applies to the legacy add-on format.
+
+## License
+
+[GNU GPL v3.0 or later](https://www.gnu.org/licenses/gpl-3.0.html) (`GPL-3.0-or-later`).
