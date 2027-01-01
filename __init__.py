@@ -3,7 +3,7 @@
 bl_info = {
     "name": "Fast Move The Collection",
     "author": "Stanislav Kolesnikov",
-    "version": (3, 9, 1),
+    "version": (3, 9, 2),
     "blender": (3, 6, 1),
     "location": "View 3D > Sidebar > FastTools",
     "description": "Move collection by active object to selected collection from list",
@@ -237,13 +237,16 @@ classes = [
 def register():
     for cl in classes:
         bpy.utils.register_class(cl)
-    initialize(force=True)
+    # Blender restricts scene access while registering an extension.
+    bpy.app.timers.register(initialize)
     for handlers, callback in ((bpy.app.handlers.load_post, load_handler),
                                (bpy.app.handlers.depsgraph_update_post, depsgraph_update_handler)):
         if callback not in handlers:
             handlers.append(callback)
 
 def unregister():
+    if bpy.app.timers.is_registered(initialize):
+        bpy.app.timers.unregister(initialize)
     for handlers, callback in ((bpy.app.handlers.load_post, load_handler),
                                (bpy.app.handlers.depsgraph_update_post, depsgraph_update_handler)):
         if callback in handlers:

@@ -9,7 +9,7 @@ Creates in the FastTools in the N-panel, a new item for interaction.
 
 Select an object in a single collection with one parent in the current scene. The operator rejects missing destinations and moves into the collection itself or its descendants.
 
-## Installation from source (3.9.1)
+## Installation from source (3.9.2)
 
 Use Blender 4.2.0 or newer for the extension package. From the repository root, build the ZIP with `blender --command extension build`. The archive must contain `blender_manifest.toml` and `__init__.py` at its root. Choose **Install from Disk** in Blender's preferences. Disable the legacy copy before enabling the extension.
 

@@ -1,6 +1,6 @@
 schema_version = "1.0.0"
 id = "fast_move_collection"
-version = "3.9.1"
+version = "3.9.2"
 name = "Fast Move The Collection"
 tagline = "Move the active object's collection within the scene hierarchy"
 maintainer = "Gh0StCK"
